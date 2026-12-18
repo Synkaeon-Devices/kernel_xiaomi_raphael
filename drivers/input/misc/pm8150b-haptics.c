@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Qualcomm PM8150B linear resonant actuator
+ * Qualcomm PM8150B haptics, for LRA and ERM motors
  *
  * Based on the register definitions and force feedback ABI in qti-haptics.
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
@@ -60,6 +60,16 @@
 #define HAP_GAIN_MAX		0x7fff
 #define HAP_SHORT_LIMIT		5
 
+/*
+ * Android sets the strength of every effect in mV through the name that the
+ * parameter has in the 4.14 driver.  Zero leaves the effects as they are.
+ */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX	"qti_haptics."
+
+static unsigned int vmax_mv_override;
+module_param(vmax_mv_override, uint, 0664);
+
 struct hap_pattern {
 	u8 samples[HAP_MAX_SAMPLES];
 	u8 brake;
@@ -109,6 +119,7 @@ struct pm8150b_haptics {
 	unsigned int shorts;
 	bool powered;
 	bool testing;
+	bool erm;
 };
 
 static int hap_read_drive(struct fwnode_handle *node, u32 *period, u32 *voltage)
@@ -195,7 +206,7 @@ static int hap_hw_init(struct pm8150b_haptics *hap)
 	u32 base = hap->base;
 	int ret;
 
-	ret = regmap_write(map, base + HAP_ACTUATOR, 0);
+	ret = regmap_write(map, base + HAP_ACTUATOR, hap->erm);
 	if (ret)
 		return ret;
 	ret = regmap_write(map, base + HAP_ILIM, BIT(1));
@@ -209,6 +220,11 @@ static int hap_hw_init(struct pm8150b_haptics *hap)
 	ret = regmap_update_bits(map, base + HAP_ZERO_CROSSING, GENMASK(2, 0), 3);
 	if (ret)
 		return ret;
+
+	/* An ERM has no resonance to shape or track. */
+	if (hap->erm)
+		return regmap_update_bits(map, base + HAP_AUTO_RES, BIT(7), 0);
+
 	ret = regmap_write(map, base + HAP_SHAPE, 0);
 	if (ret)
 		return ret;
@@ -226,8 +242,13 @@ static int hap_hw_init(struct pm8150b_haptics *hap)
 static int hap_set_voltage(struct pm8150b_haptics *hap, u32 voltage, u16 gain)
 {
 	u32 uv = hap->testing ? hap->rated_voltage : voltage;
+	unsigned int override_mv = READ_ONCE(vmax_mv_override);
 
 	uv = mult_frac(uv, gain, HAP_GAIN_MAX);
+	if (override_mv && uv && !hap->testing)
+		uv = clamp(override_mv, HAP_VMAX_STEP_UV / 1000,
+			   HAP_MAX_VOLTAGE_UV / 1000) * 1000;
+
 	return regmap_update_bits(hap->map, hap->base + HAP_VMAX, HAP_VMAX_MASK,
 				  FIELD_PREP(HAP_VMAX_MASK, uv / HAP_VMAX_STEP_UV));
 }
@@ -255,14 +276,15 @@ static int hap_start(struct pm8150b_haptics *hap, struct hap_effect *effect, u16
 	/* Keep measured resonance for sustained output and nominal fallback. */
 	if (p)
 		ticks = p->period / HAP_RATE_STEP_US;
-	else if (hap_read_resonance(hap, &ticks))
+	else if (hap->erm || hap_read_resonance(hap, &ticks))
 		ticks = hap->nominal_period / HAP_RATE_STEP_US;
 	rate[0] = ticks;
 	rate[1] = ticks >> 8;
 	ret = regmap_bulk_write(map, base + HAP_RATE, rate, sizeof(rate));
 	if (ret)
 		return ret;
-	ret = regmap_update_bits(map, base + HAP_AUTO_RES, BIT(7), p ? 0 : BIT(7));
+	ret = regmap_update_bits(map, base + HAP_AUTO_RES, BIT(7),
+				 p || hap->erm ? 0 : BIT(7));
 	if (ret)
 		return ret;
 	ret = regmap_update_bits(map, base + HAP_BRAKE_ENABLE, BIT(0), p && p->brake);
@@ -589,6 +611,8 @@ static int hap_probe(struct platform_device *pdev)
 	if (ret || hap->rated_voltage < HAP_VMAX_STEP_UV || hap->rated_voltage > hap->voltage)
 		return -EINVAL;
 
+	hap->erm = device_property_read_bool(dev, "qcom,actuator-erm");
+
 	device_for_each_child_node_scoped(dev, node) {
 		ret = hap_read_pattern(hap, node);
 		if (ret)
@@ -606,7 +630,7 @@ static int hap_probe(struct platform_device *pdev)
 
 	ret = hap_hw_init(hap);
 	if (ret)
-		return dev_err_probe(dev, ret, "failed to initialize LRA\n");
+		return dev_err_probe(dev, ret, "failed to initialize motor\n");
 
 	irq = platform_get_irq_byname(pdev, "short-circuit");
 	if (irq < 0)
