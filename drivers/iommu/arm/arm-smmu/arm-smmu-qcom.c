@@ -523,14 +523,15 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 
 	smmu_domain->cfg.flush_walk_prefer_tlbiasid = true;
 
-	/* Use the downstream unmap sequence on the two boot DMA paths. */
-	if (smmu_domain->stage == ARM_SMMU_DOMAIN_S1 && oneplus_sm8150_machine() &&
-	    of_device_is_compatible(smmu->dev->of_node, "qcom,sm8150-smmu-500") &&
-	    (of_device_is_compatible(dev->of_node, "qcom,sm8150-ufshc") ||
-	     of_device_is_compatible(dev->of_node, "qcom,geni-se-qup"))) {
-		/* Firmware may have used this bank for a prefetching client. */
-		arm_smmu_cb_write(smmu, cbndx, ARM_SMMU_CB_ACTLR, 0);
+	if (smmu_domain->stage == ARM_SMMU_DOMAIN_S1 && sm8150_android_machine() &&
+	    of_device_is_compatible(smmu->dev->of_node, "qcom,sm8150-smmu-500")) {
+		/* Per-page broadcasts hang the bus while TrustZone stops a DSP. */
 		smmu_domain->cfg.flush_leaf_by_asid = true;
+
+		/* Firmware may have used this bank for a prefetching client. */
+		if (of_device_is_compatible(dev->of_node, "qcom,sm8150-ufshc") ||
+		    of_device_is_compatible(dev->of_node, "qcom,geni-se-qup"))
+			arm_smmu_cb_write(smmu, cbndx, ARM_SMMU_CB_ACTLR, 0);
 	}
 
 	client_match = qsmmu->data->client_match;
@@ -550,9 +551,9 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 	u32 smr;
 	int i, ret;
 
-	if (oneplus_sm8150_machine() &&
+	if (sm8150_android_machine() &&
 	    of_device_is_compatible(dev->of_node, "qcom,sm8150-smmu-500")) {
-		/* OnePlus firmware uses three levels for 4K apps SMMU page tables. */
+		/* The firmware uses three levels for 4K apps SMMU page tables. */
 		if (IS_ENABLED(CONFIG_ARM64_4K_PAGES))
 			smmu->va_size = min(smmu->va_size, 39UL);
 
