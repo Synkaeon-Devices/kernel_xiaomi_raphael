@@ -1428,6 +1428,62 @@ static int qseecom_prepare_goodix_cdsp(struct qseecom_modfd_call *call,
 	return 0;
 }
 
+/*
+ * CP_CDSP buffers belong to the CDSP and cannot be attached. Pass the address
+ * of the whole buffer, only in the private command. -ENOENT means that the
+ * descriptor is for another buffer.
+ */
+static int qseecom_prepare_cdsp_entry(struct qseecom_modfd_call *call,
+				      const struct qseecom_send_modfd_cmd *req,
+				      unsigned int index, bool is_64bit)
+{
+	const struct qseecom_ion_fd_info *fd = &req->ifd_data[index];
+	struct qseecom_modfd_buffer *modfd = &call->buffers[index];
+	u32 size = is_64bit ? sizeof(u64) : sizeof(u32);
+	u32 offset = fd->cmd_buf_offset;
+	struct dma_buf *dmabuf;
+	phys_addr_t addr;
+	unsigned int i;
+	size_t len;
+
+	if (fd->fd <= 0)
+		return -ENOENT;
+
+	dmabuf = dma_buf_get(fd->fd);
+	if (IS_ERR(dmabuf))
+		return PTR_ERR(dmabuf);
+	if (ion_cdsp_get_phys(dmabuf, &addr, &len)) {
+		dma_buf_put(dmabuf);
+		return -ENOENT;
+	}
+	modfd->buffer.dmabuf = dmabuf;
+
+	if (!qseecom_whitelist || offset > QSEECOM_SG_OFFSET_MASK ||
+	    !IS_ALIGNED(offset, sizeof(u32)) || offset >= req->cmd_req_len ||
+	    size > req->cmd_req_len - offset)
+		return -EINVAL;
+	if (!is_64bit && addr > U32_MAX - (len - 1))
+		return -ERANGE;
+	for (i = 0; i < index; i++) {
+		const struct qseecom_modfd_buffer *prev = &call->buffers[i];
+
+		if (prev->size && offset < prev->offset + prev->size &&
+		    prev->offset < offset + size)
+			return -EINVAL;
+	}
+
+	modfd->offset = offset;
+	modfd->size = size;
+	call->sg_info[index].index_flags = offset | QSEECOM_SG_CONTIGUOUS |
+					   (is_64bit ? QSEECOM_SG_64BIT : 0);
+	call->sg_info[index].size_count = len;
+	if (is_64bit)
+		put_unaligned_le64(addr, call->data + offset);
+	else
+		put_unaligned_le32(addr, call->data + offset);
+	return 0;
+}
+
 static int qseecom_send_modfd_cmd_req(struct qseecom_session *session,
 				      const struct qseecom_send_modfd_cmd *req,
 				      bool is_64bit)
@@ -1477,6 +1533,8 @@ static int qseecom_send_modfd_cmd_req(struct qseecom_session *session,
 		    session->app && !strcmp(session->app->name, "gfp9508"))
 			ret = qseecom_prepare_goodix_cdsp(call, req);
 		else
+			ret = qseecom_prepare_cdsp_entry(call, req, i, is_64bit);
+		if (ret == -ENOENT)
 			ret = qseecom_prepare_modfd_entry(&req->ifd_data[i], req->cmd_req_len,
 							  &call->buffers[i], &call->sg_info[i],
 							  call->buffers, i, is_64bit);
@@ -1890,7 +1948,7 @@ static int qseecom_legacy_probe(struct platform_device *pdev)
 	u32 version;
 	int ret;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return -ENODEV;
 	if (!qcom_scm_is_available())
 		return dev_err_probe(dev, -EPROBE_DEFER, "waiting for Qualcomm SCM\n");
