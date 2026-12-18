@@ -19,6 +19,7 @@
 #include <linux/xarray.h>
 
 #include <linux/firmware/qcom/qcom_scm.h>
+#include <linux/property.h>
 
 #include <soc/qcom/ice.h>
 
@@ -111,6 +112,7 @@ struct qcom_ice {
 	struct clk *core_clk;
 	struct clk *iface_clk;
 	bool use_hwkm;
+	bool tz_wrapped_keys;
 	bool hwkm_init_complete;
 	u8 hwkm_version;
 };
@@ -363,6 +365,18 @@ static int qcom_ice_program_wrapped_key(struct qcom_ice *ice, unsigned int slot,
 	};
 	int err;
 
+	/* ICE stays in legacy mode, TrustZone unwraps the key by itself. */
+	if (ice->tz_wrapped_keys) {
+		err = qcom_scm_ice_set_key(slot, bkey->bytes, bkey->size,
+					   QCOM_SCM_ICE_CIPHER_AES_256_XTS,
+					   bkey->crypto_cfg.data_unit_size / 512);
+		if (err)
+			dev_err_ratelimited(dev,
+					    "failed to set wrapped key; err=%d, slot=%u\n",
+					    err, slot);
+		return err;
+	}
+
 	if (!ice->use_hwkm) {
 		dev_err_ratelimited(dev, "Got wrapped key when not using HWKM\n");
 		return -EINVAL;
@@ -450,14 +464,16 @@ EXPORT_SYMBOL_GPL(qcom_ice_evict_key);
  * qcom_ice_get_supported_key_type() - Get the supported key type
  * @ice: ICE driver data
  *
- * Return: the blk-crypto key type that the ICE driver is configured to use.
- * This is the key type that ICE-capable storage drivers should advertise as
- * supported in the crypto capabilities of any disks they register.
+ * Return: the mask of blk-crypto key types that the ICE driver is configured to
+ * use. ICE-capable storage drivers should advertise these as supported in the
+ * crypto capabilities of any disks they register.
  */
-enum blk_crypto_key_type qcom_ice_get_supported_key_type(struct qcom_ice *ice)
+unsigned int qcom_ice_get_supported_key_type(struct qcom_ice *ice)
 {
 	if (ice->use_hwkm)
 		return BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
+	if (ice->tz_wrapped_keys)
+		return BLK_CRYPTO_KEY_TYPE_RAW | BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
 	return BLK_CRYPTO_KEY_TYPE_RAW;
 }
 EXPORT_SYMBOL_GPL(qcom_ice_get_supported_key_type);
@@ -479,9 +495,26 @@ int qcom_ice_derive_sw_secret(struct qcom_ice *ice,
 			      const u8 *eph_key, size_t eph_key_size,
 			      u8 sw_secret[BLK_CRYPTO_SW_SECRET_SIZE])
 {
-	int err = qcom_scm_derive_sw_secret(eph_key, eph_key_size,
-					    sw_secret,
-					    BLK_CRYPTO_SW_SECRET_SIZE);
+	int err;
+
+	/*
+	 * Keymaster of the platforms without HWKM hands out keys of two 32 byte
+	 * halves. The first one is the software secret, and TrustZone only
+	 * derives a secret from longer keys.
+	 */
+	if (ice->tz_wrapped_keys && eph_key_size <= AES_256_XTS_KEY_SIZE) {
+		if (eph_key_size <= BLK_CRYPTO_SW_SECRET_SIZE)
+			return -EBADMSG;
+		memcpy(sw_secret, eph_key, BLK_CRYPTO_SW_SECRET_SIZE);
+		return 0;
+	}
+
+	err = qcom_scm_derive_sw_secret(eph_key, eph_key_size, sw_secret,
+					BLK_CRYPTO_SW_SECRET_SIZE);
+	if (err)
+		dev_err_ratelimited(ice->dev,
+				    "failed to derive the software secret; err=%d, key size=%zu\n",
+				    err, eph_key_size);
 	if (err == -EIO || err == -EINVAL)
 		err = -EBADMSG; /* probably invalid key */
 	return err;
@@ -501,6 +534,9 @@ int qcom_ice_generate_key(struct qcom_ice *ice,
 			  u8 lt_key[BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE])
 {
 	int err;
+
+	if (ice->tz_wrapped_keys)
+		return -EOPNOTSUPP;
 
 	err = qcom_scm_generate_ice_key(lt_key,
 					QCOM_ICE_HWKM_WRAPPED_KEY_SIZE(ice->hwkm_version));
@@ -529,6 +565,9 @@ int qcom_ice_prepare_key(struct qcom_ice *ice,
 {
 	int err;
 
+	if (ice->tz_wrapped_keys)
+		return -EOPNOTSUPP;
+
 	err = qcom_scm_prepare_ice_key(lt_key, lt_key_size,
 				       eph_key, QCOM_ICE_HWKM_WRAPPED_KEY_SIZE(ice->hwkm_version));
 	if (err == -EIO || err == -EINVAL)
@@ -556,6 +595,9 @@ int qcom_ice_import_key(struct qcom_ice *ice,
 			u8 lt_key[BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE])
 {
 	int err;
+
+	if (ice->tz_wrapped_keys)
+		return -EOPNOTSUPP;
 
 	err = qcom_scm_import_ice_key(raw_key, raw_key_size,
 				      lt_key, QCOM_ICE_HWKM_WRAPPED_KEY_SIZE(ice->hwkm_version));
@@ -609,6 +651,16 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 
 	if (!qcom_ice_check_supported(engine))
 		return ERR_PTR(-EOPNOTSUPP);
+
+	if (!engine->use_hwkm &&
+	    device_property_read_bool(dev, "qcom,ice-tz-wrapped-keys")) {
+		if (qcom_scm_has_derive_sw_secret()) {
+			engine->tz_wrapped_keys = true;
+			dev_info(dev, "Using TrustZone for wrapped keys\n");
+		} else {
+			dev_warn(dev, "TrustZone can't handle wrapped keys\n");
+		}
+	}
 
 	dev_dbg(dev, "Registered Qualcomm Inline Crypto Engine\n");
 
