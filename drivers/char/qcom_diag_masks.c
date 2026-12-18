@@ -624,7 +624,7 @@ bool qcom_diag_available(void)
 
 static int __init diag_init(void)
 {
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return -ENODEV;
 
 	return misc_register(&diag_miscdev);
