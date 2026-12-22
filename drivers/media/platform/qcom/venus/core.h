@@ -404,9 +404,6 @@ struct venus_buffer {
 	u32 output_tag;
 	u32 msm_flags;
 	u32 msm_hfi_flags;
-	struct v4l2_rect crop;
-	u32 width;
-	u32 height;
 };
 
 struct clock_data {

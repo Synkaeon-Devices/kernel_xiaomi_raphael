@@ -106,6 +106,7 @@ u32 venus_msm_pixel_format(u32 pixfmt, bool to_native);
 void venus_msm_enum_format(struct v4l2_fmtdesc *f);
 void venus_msm_raw_layout(struct v4l2_pix_format_mplane *pixmp);
 u32 venus_msm_buffer_flags(u32 flags, u32 hfi_flags);
+u32 venus_msm_buf_index(struct venus_inst *inst, u32 type, u32 addr, u32 input_tag);
 int venus_msm_session_properties(struct venus_inst *inst);
 int venus_msm_session_control(struct venus_inst *inst, u32 id, u32 value);
 extern const char * const venus_msm_hevc_profile_menu[];

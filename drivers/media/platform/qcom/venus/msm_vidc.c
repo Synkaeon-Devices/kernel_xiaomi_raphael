@@ -628,6 +628,32 @@ static void venus_msm_log_qbuf_err(struct venus_inst *inst,
 			     inst->out_width, inst->out_height);
 }
 
+/*
+ * Userspace owns the tags on this ABI and may requeue a buffer with a new one
+ * before the frame decoded from it is returned. The address in the firmware
+ * response identifies the buffer.
+ */
+u32 venus_msm_buf_index(struct venus_inst *inst, u32 type, u32 addr, u32 input_tag)
+{
+	struct v4l2_m2m_queue_ctx *q_ctx = V4L2_TYPE_IS_OUTPUT(type) ?
+					   &inst->m2m_ctx->out_q_ctx :
+					   &inst->m2m_ctx->cap_q_ctx;
+	struct v4l2_m2m_buffer *b;
+
+	guard(spinlock_irqsave)(&q_ctx->rdy_spinlock);
+	list_for_each_entry(b, &q_ctx->rdy_queue, list) {
+		struct venus_buffer *buffer = to_venus_buffer(&b->vb);
+
+		if (buffer->dma_addr != addr)
+			continue;
+
+		buffer->input_tag = input_tag;
+		return b->vb.vb2_buf.index;
+	}
+
+	return U32_MAX;
+}
+
 int venus_msm_qbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 {
 	struct venus_inst *inst = to_inst(file);
@@ -731,27 +757,8 @@ int venus_msm_dqbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 						    vbuf->msm_hfi_flags);
 		vbuf->msm_hfi_flags = 0;
 		if (buf->length) {
-			if (inst->session_type == VIDC_SESSION_TYPE_DEC &&
-			    V4L2_TYPE_IS_CAPTURE(buf->type)) {
-				struct v4l2_rect crop = vbuf->crop;
-				u32 width = vbuf->width;
-				u32 height = vbuf->height;
-
-				if (!width || !height) {
-					crop = inst->crop;
-					width = inst->width;
-					height = inst->height;
-				}
-				buf->m.planes[0].reserved[2] = crop.left;
-				buf->m.planes[0].reserved[3] = crop.top;
-				buf->m.planes[0].reserved[4] = crop.width;
-				buf->m.planes[0].reserved[5] = crop.height;
-				buf->m.planes[0].reserved[6] = width;
-				buf->m.planes[0].reserved[7] = height;
-			} else {
-				buf->m.planes[0].reserved[5] = vbuf->input_tag;
-				buf->m.planes[0].reserved[6] = vbuf->output_tag;
-			}
+			buf->m.planes[0].reserved[5] = vbuf->input_tag;
+			buf->m.planes[0].reserved[6] = vbuf->output_tag;
 		}
 	}
 
@@ -834,8 +841,6 @@ static void venus_msm_flush_queue(struct venus_inst *inst, unsigned int type)
 		buf->in_fw = false;
 		buf->msm_flags = 0;
 		buf->msm_hfi_flags = 0;
-		buf->width = 0;
-		buf->height = 0;
 		scoped_guard(spinlock, &inst->registeredbufs_lock) {
 			list_del_init(&buf->ref_list);
 			WRITE_ONCE(buf->flags, 0);
@@ -853,8 +858,6 @@ static void venus_msm_flush_queue(struct venus_inst *inst, unsigned int type)
 			buf->in_fw = false;
 			buf->msm_flags = 0;
 			buf->msm_hfi_flags = 0;
-			buf->width = 0;
-			buf->height = 0;
 			scoped_guard(spinlock, &inst->registeredbufs_lock) {
 				list_del_init(&buf->ref_list);
 				WRITE_ONCE(buf->flags, 0);

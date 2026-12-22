@@ -726,7 +726,12 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 	fdata.timestamp = vb->timestamp;
 	do_div(fdata.timestamp, NSEC_PER_USEC);
 	fdata.flags = 0;
-	fdata.clnt_data = vbuf->vb2_buf.index;
+	if (!inst->core->msm_vidc)
+		fdata.clnt_data = vb->index;
+	else if (V4L2_TYPE_IS_OUTPUT(type))
+		fdata.clnt_data = buf->input_tag;
+	else
+		fdata.clnt_data = buf->output_tag;
 
 	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		fdata.buffer_type = HFI_BUFFER_INPUT;
