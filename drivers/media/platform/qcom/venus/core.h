@@ -404,6 +404,10 @@ struct venus_buffer {
 	u32 output_tag;
 	u32 msm_flags;
 	u32 msm_hfi_flags;
+	u32 extradata_fd;
+	dma_addr_t extradata_addr;
+	struct dma_buf *extradata_dbuf;
+	void *extradata_priv;
 };
 
 struct clock_data {
@@ -539,6 +543,7 @@ struct venus_inst {
 	bool msm_realtime;
 	bool msm_low_latency;
 	bool msm_flushing;
+	u32 msm_extradata;
 	struct list_head dpbbufs;
 	struct list_head internalbufs;
 	struct list_head registeredbufs;

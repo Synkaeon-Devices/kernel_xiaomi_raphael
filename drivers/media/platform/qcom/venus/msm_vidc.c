@@ -628,6 +628,75 @@ static void venus_msm_log_qbuf_err(struct venus_inst *inst,
 			     inst->out_width, inst->out_height);
 }
 
+u32 venus_msm_extradata_size(struct venus_inst *inst)
+{
+	return inst->msm_extradata ? SZ_16K : 0;
+}
+EXPORT_SYMBOL_GPL(venus_msm_extradata_size);
+
+static unsigned int venus_msm_num_planes(struct venus_inst *inst, u32 type)
+{
+	return V4L2_TYPE_IS_CAPTURE(type) && inst->msm_extradata ? 2 : 1;
+}
+
+void venus_msm_unmap_extradata(struct vb2_buffer *vb)
+{
+	struct venus_buffer *buf = to_venus_buffer(to_vb2_v4l2_buffer(vb));
+
+	if (!buf->extradata_priv)
+		return;
+
+	vb2_dma_contig_memops.unmap_dmabuf(buf->extradata_priv);
+	vb2_dma_contig_memops.detach_dmabuf(buf->extradata_priv);
+	dma_buf_put(buf->extradata_dbuf);
+	buf->extradata_priv = NULL;
+	buf->extradata_addr = 0;
+}
+EXPORT_SYMBOL_GPL(venus_msm_unmap_extradata);
+
+/*
+ * Userspace takes the extradata buffer of every frame from a separate pool.
+ * It cannot be a vb2 plane: vb2 maps the planes of a buffer together, so a new
+ * extradata buffer would unmap a frame the firmware still reads as reference.
+ */
+int venus_msm_map_extradata(struct vb2_buffer *vb)
+{
+	struct venus_inst *inst = vb2_get_drv_priv(vb->vb2_queue);
+	struct venus_buffer *buf = to_venus_buffer(to_vb2_v4l2_buffer(vb));
+	struct dma_buf *dmabuf;
+	void *priv;
+	int ret;
+
+	venus_msm_unmap_extradata(vb);
+
+	dmabuf = dma_buf_get(buf->extradata_fd);
+	if (IS_ERR(dmabuf))
+		return PTR_ERR(dmabuf);
+
+	priv = vb2_dma_contig_memops.attach_dmabuf(vb, inst->core->dev, dmabuf,
+						   venus_msm_extradata_size(inst));
+	if (IS_ERR(priv)) {
+		ret = PTR_ERR(priv);
+		goto put_dmabuf;
+	}
+
+	ret = vb2_dma_contig_memops.map_dmabuf(priv);
+	if (ret)
+		goto detach;
+
+	buf->extradata_addr = *(dma_addr_t *)vb2_dma_contig_memops.cookie(vb, priv);
+	buf->extradata_dbuf = dmabuf;
+	buf->extradata_priv = priv;
+	return 0;
+
+detach:
+	vb2_dma_contig_memops.detach_dmabuf(priv);
+put_dmabuf:
+	dma_buf_put(dmabuf);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(venus_msm_map_extradata);
+
 /*
  * Userspace owns the tags on this ABI and may requeue a buffer with a new one
  * before the frame decoded from it is returned. The address in the firmware
@@ -661,6 +730,7 @@ int venus_msm_qbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 	struct v4l2_plane *user_planes = buf->m.planes;
 	struct vb2_queue *vq;
 	struct vb2_buffer *vb;
+	unsigned int num_planes = buf->length;
 	u32 user_flags = buf->flags;
 	unsigned int i;
 	int ret;
@@ -669,13 +739,14 @@ int venus_msm_qbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 		return v4l2_m2m_ioctl_qbuf(file, fh, buf);
 
 	if (!V4L2_TYPE_IS_MULTIPLANAR(buf->type) || !user_planes ||
-	    !buf->length || buf->length > ARRAY_SIZE(planes)) {
+	    num_planes < venus_msm_num_planes(inst, buf->type) ||
+	    num_planes > ARRAY_SIZE(planes)) {
 		venus_msm_log_qbuf_err(inst, buf, NULL, -EINVAL);
 		return -EINVAL;
 	}
 
-	memcpy(planes, user_planes, buf->length * sizeof(*planes));
-	for (i = 0; i < buf->length; i++) {
+	memcpy(planes, user_planes, num_planes * sizeof(*planes));
+	for (i = 0; i < num_planes; i++) {
 		struct v4l2_plane *plane = &planes[i];
 
 		plane->m.fd = plane->reserved[0];
@@ -701,6 +772,8 @@ int venus_msm_qbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 		vbuf->msm_offset = planes[0].data_offset;
 		vbuf->input_tag = planes[0].reserved[5];
 		vbuf->output_tag = planes[0].reserved[6];
+		if (venus_msm_num_planes(inst, buf->type) > 1)
+			vbuf->extradata_fd = planes[1].m.fd;
 		vbuf->msm_flags = user_flags;
 		vbuf->msm_hfi_flags = 0;
 	}
@@ -711,6 +784,7 @@ int venus_msm_qbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 	ret = v4l2_m2m_ioctl_qbuf(file, fh, buf);
 	buf->flags = user_flags;
 	buf->m.planes = user_planes;
+	buf->length = num_planes;
 	buf->memory = V4L2_MEMORY_USERPTR;
 	if (ret)
 		venus_msm_log_qbuf_err(inst, buf, &planes[0], ret);
@@ -721,6 +795,7 @@ EXPORT_SYMBOL_GPL(venus_msm_qbuf);
 int venus_msm_dqbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 {
 	struct venus_inst *inst = to_inst(file);
+	unsigned int num_planes = venus_msm_num_planes(inst, buf->type);
 	struct vb2_queue *vq;
 	struct vb2_buffer *vb;
 	unsigned int i;
@@ -728,6 +803,9 @@ int venus_msm_dqbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 
 	if (!inst->core->msm_vidc || buf->memory != V4L2_MEMORY_USERPTR)
 		return v4l2_m2m_ioctl_dqbuf(file, fh, buf);
+
+	if (buf->length < num_planes)
+		return -EINVAL;
 
 	vq = v4l2_m2m_get_vq(inst->m2m_ctx, buf->type);
 	if (!vq)
@@ -759,6 +837,16 @@ int venus_msm_dqbuf(struct file *file, void *fh, struct v4l2_buffer *buf)
 		if (buf->length) {
 			buf->m.planes[0].reserved[5] = vbuf->input_tag;
 			buf->m.planes[0].reserved[6] = vbuf->output_tag;
+		}
+		if (num_planes > 1) {
+			struct v4l2_plane *plane = &buf->m.planes[1];
+
+			memset(plane, 0, sizeof(*plane));
+			plane->length = venus_msm_extradata_size(inst);
+			plane->bytesused = plane->length;
+			plane->m.fd = vbuf->extradata_fd;
+			plane->reserved[0] = plane->m.fd;
+			buf->length = num_planes;
 		}
 	}
 
@@ -1016,7 +1104,7 @@ void venus_msm_enum_format(struct v4l2_fmtdesc *f)
 }
 EXPORT_SYMBOL_GPL(venus_msm_enum_format);
 
-void venus_msm_raw_layout(struct v4l2_pix_format_mplane *pixmp)
+void venus_msm_raw_layout(struct venus_inst *inst, struct v4l2_pix_format_mplane *pixmp)
 {
 	struct v4l2_plane_pix_format *plane = &pixmp->plane_fmt[0];
 	u32 width = pixmp->width;
@@ -1036,6 +1124,14 @@ void venus_msm_raw_layout(struct v4l2_pix_format_mplane *pixmp)
 		plane->bytesperline = ALIGN(width * 2, 256);
 		plane->reserved[0] = ALIGN(pixmp->height, 32);
 		break;
+	default:
+		return;
+	}
+
+	if (inst->msm_extradata) {
+		pixmp->num_planes = 2;
+		memset(&pixmp->plane_fmt[1], 0, sizeof(pixmp->plane_fmt[1]));
+		pixmp->plane_fmt[1].sizeimage = venus_msm_extradata_size(inst);
 	}
 }
 EXPORT_SYMBOL_GPL(venus_msm_raw_layout);
@@ -1060,9 +1156,42 @@ u32 venus_msm_buffer_flags(u32 flags, u32 hfi_flags)
 }
 EXPORT_SYMBOL_GPL(venus_msm_buffer_flags);
 
+static u32 venus_msm_extradata_property(u32 type)
+{
+	switch (type) {
+	case VIDC_MSM_EXTRADATA_STREAM_USERDATA:
+		return HFI_PROPERTY_PARAM_VDEC_STREAM_USERDATA_EXTRADATA;
+	case VIDC_MSM_EXTRADATA_OUTPUT_CROP:
+		return HFI_PROPERTY_PARAM_INDEX_EXTRADATA;
+	case VIDC_MSM_EXTRADATA_DISPLAY_COLOUR_SEI:
+		return HFI_PROPERTY_PARAM_VDEC_MASTERING_DISPLAY_SEI_EXTRADATA;
+	case VIDC_MSM_EXTRADATA_CONTENT_LIGHT_SEI:
+		return HFI_PROPERTY_PARAM_VDEC_CONTENT_LIGHT_SEI_EXTRADATA;
+	case VIDC_MSM_EXTRADATA_VUI_DISPLAY:
+		return HFI_PROPERTY_PARAM_VUI_DISPLAY_INFO_EXTRADATA;
+	case VIDC_MSM_EXTRADATA_VPX_COLORSPACE:
+		return HFI_PROPERTY_PARAM_VDEC_VPX_COLORSPACE_EXTRADATA;
+	default:
+		return 0;
+	}
+}
+
+static int venus_msm_set_extradata(struct venus_inst *inst, u32 property)
+{
+	struct hfi_index_extradata_config config = {
+		.enable = 1,
+		.index_extra_data_id = property == HFI_PROPERTY_PARAM_INDEX_EXTRADATA ?
+				       HFI_INDEX_EXTRADATA_OUTPUT_CROP : property,
+	};
+
+	return hfi_session_set_property(inst, property, &config);
+}
+
 int venus_msm_session_properties(struct venus_inst *inst)
 {
 	struct hfi_enable enable = { .enable = inst->msm_realtime };
+	unsigned long extradata = inst->msm_extradata;
+	unsigned int type;
 	int ret;
 
 	if (!inst->core->msm_vidc)
@@ -1072,10 +1201,20 @@ int venus_msm_session_properties(struct venus_inst *inst)
 	if (ret)
 		return ret;
 
-	if (inst->msm_operating_rate)
+	if (inst->msm_operating_rate) {
 		ret = hfi_session_set_property(inst, HFI_PROPERTY_CONFIG_OPERATING_RATE,
 					       &inst->msm_operating_rate);
-	return ret;
+		if (ret)
+			return ret;
+	}
+
+	for_each_set_bit(type, &extradata, BITS_PER_TYPE(u32)) {
+		ret = venus_msm_set_extradata(inst, venus_msm_extradata_property(type));
+		if (ret)
+			return ret;
+	}
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(venus_msm_session_properties);
 
@@ -1105,6 +1244,16 @@ int venus_msm_session_control(struct venus_inst *inst, u32 id, u32 value)
 		if (inst->session_type == VIDC_SESSION_TYPE_DEC)
 			goto out;
 		break;
+	case VIDC_MSM_CID_EXTRADATA:
+		property = venus_msm_extradata_property(value);
+		if (!property) {
+			ret = -EINVAL;
+			goto out;
+		}
+		inst->msm_extradata |= BIT(value);
+		if (inst->state == INST_START)
+			ret = venus_msm_set_extradata(inst, property);
+		goto out;
 	default:
 		ret = -EINVAL;
 		goto out;
