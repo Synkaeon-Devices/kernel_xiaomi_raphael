@@ -40,6 +40,8 @@
 #define ADM_CMD_ADD_TOPOLOGIES		0x00010335
 #define ADM_CMD_SET_PP_PARAMS_V6	0x0001035d
 #define ADM_CMD_SET_PSPD_MTMX_STRTR_PARAMS_V5	0x00010344
+#define AUDPROC_MODULE_ID_VOL_CTRL	0x00010bfe
+#define AUDPROC_PARAM_ID_VOL_CTRL_MASTER_GAIN	0x00010bff
 #define MTMX_MODULE_ID_DEFAULT_CHMIXER	0x00010341
 #define DEFAULT_CHMIXER_PARAM_ID_COEFF	0x00010342
 #define ADM_CAL_TOKEN			BIT(31)
@@ -1480,6 +1482,64 @@ struct q6adm_param_hdr_v1 {
 	u16 param_size;
 	u16 reserved;
 } __packed;
+
+struct q6adm_volume {
+	__le16 master_gain;
+	__le16 reserved;
+} __packed;
+
+int q6adm_set_volume(struct q6copp *copp, u16 gain)
+{
+	const struct q6adm_volume volume = { .master_gain = cpu_to_le16(gain) };
+	struct {
+		struct q6adm_calibration_params_packet cmd;
+		union {
+			struct {
+				struct q6adm_param_hdr_v1 hdr;
+				struct q6adm_volume volume;
+			} __packed v5;
+			struct {
+				__le32 module_id;
+				__le16 instance_id;
+				__le16 reserved;
+				__le32 param_id;
+				__le32 param_size;
+				struct q6adm_volume volume;
+			} __packed v6;
+		};
+	} __packed pkt = {};
+	struct q6adm *adm = copp->adm;
+	struct apr_hdr *hdr = &pkt.cmd.hdr;
+	int port = q6afe_get_port_id(copp->afe_port);
+
+	if (port < 0)
+		return -EINVAL;
+
+	hdr->hdr_field = APR_SEQ_CMD_HDR_FIELD;
+	hdr->src_port = port;
+	hdr->dest_port = copp->id;
+	hdr->token = (copp->afe_port << 16) | copp->copp_idx;
+
+	if (READ_ONCE(adm->instance_id_supported)) {
+		hdr->opcode = ADM_CMD_SET_PP_PARAMS_V6;
+		pkt.cmd.size = cpu_to_le32(sizeof(pkt.v6));
+		pkt.v6.module_id = cpu_to_le32(AUDPROC_MODULE_ID_VOL_CTRL);
+		pkt.v6.param_id = cpu_to_le32(AUDPROC_PARAM_ID_VOL_CTRL_MASTER_GAIN);
+		pkt.v6.param_size = cpu_to_le32(sizeof(volume));
+		pkt.v6.volume = volume;
+	} else {
+		hdr->opcode = ADM_CMD_SET_PP_PARAMS_V5;
+		pkt.cmd.size = cpu_to_le32(sizeof(pkt.v5));
+		pkt.v5.hdr.module_id = AUDPROC_MODULE_ID_VOL_CTRL;
+		pkt.v5.hdr.param_id = AUDPROC_PARAM_ID_VOL_CTRL_MASTER_GAIN;
+		pkt.v5.hdr.param_size = sizeof(volume);
+		pkt.v5.volume = volume;
+	}
+	hdr->pkt_size = sizeof(pkt.cmd) + le32_to_cpu(pkt.cmd.size);
+
+	return q6adm_apr_send_copp_pkt(adm, copp, (struct apr_pkt *)&pkt, 0);
+}
+EXPORT_SYMBOL_GPL(q6adm_set_volume);
 
 struct q6adm_chmixer_coeff_hdr {
 	u32 index;
