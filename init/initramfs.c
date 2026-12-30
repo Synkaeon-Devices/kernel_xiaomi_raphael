@@ -14,6 +14,7 @@
 #include <linux/memblock.h>
 #include <linux/mm.h>
 #include <linux/namei.h>
+#include <linux/of.h>
 #include <linux/overflow.h>
 #include <linux/security.h>
 #include <linux/slab.h>
@@ -753,6 +754,9 @@ static int __init skip_initramfs_param(char *str)
 {
 	if (*str)
 		return 0;
+	/* Its fstab is in the root of the ramdisk, where the 2SI probe doesn't look */
+	if (of_machine_is_compatible("xiaomi,raphael"))
+		return 1;
 	do_skip_initramfs = true;
 	return 1;
 }
