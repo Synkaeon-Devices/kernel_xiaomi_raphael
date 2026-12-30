@@ -229,6 +229,8 @@
 		gpio = <&tlmm 99 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 
+		/* The bootloader leaves the panel on. */
+		regulator-boot-on;
 		start-delay-us = <4000>;
 	};
 };
