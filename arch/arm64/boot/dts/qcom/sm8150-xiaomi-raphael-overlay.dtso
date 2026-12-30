@@ -9,8 +9,12 @@
 /plugin/;
 
 / {
-	model = "RAPHAEL";
-	compatible = "qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp";
+	/*
+	 * The bootloader copies these over the root node of the base DTB, so
+	 * they have to identify the phone to the kernel as well.
+	 */
+	model = "Xiaomi Redmi K20 Pro";
+	compatible = "xiaomi,raphael", "qcom,sm8150-cdp", "qcom,sm8150", "qcom,cdp";
 	qcom,board-id = <40 0>;
 
 	/* Present even when empty, as the overlay code in the bootloader expects. */
