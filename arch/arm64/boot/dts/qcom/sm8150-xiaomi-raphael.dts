@@ -535,27 +535,6 @@
 	 */
 };
 
-/*
- * Bring-up scope: no firmware loaders are available yet, so keep the
- * remoteprocs and the GPU off.  Probing them only adds ~10 s of timeouts
- * each to the boot.
- */
-&gmu {
-	status = "disabled";
-};
-
-&gpu {
-	status = "disabled";
-};
-
-&gpu_zap_shader {
-	status = "disabled";
-};
-
-&mdss {
-	status = "disabled";
-};
-
 &pon_pwrkey {
 	status = "okay";
 };
