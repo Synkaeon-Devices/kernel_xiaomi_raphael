@@ -696,7 +696,8 @@ static __initdata DECLARE_COMPLETION(kthreadd_done);
 static noinline void __ref __noreturn rest_init(void)
 {
 	struct kernel_clone_args init_args = {
-		.flags		= (CLONE_VM | CLONE_UNTRACED),
+		/* Android's init expects to share its fs_struct with the kthreads */
+		.flags		= (CLONE_FS | CLONE_VM | CLONE_UNTRACED),
 		.fn		= kernel_init,
 		.fn_arg		= NULL,
 	};
