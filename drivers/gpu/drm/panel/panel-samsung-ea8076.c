@@ -934,6 +934,8 @@ static int ea8076_unprepare(struct drm_panel *panel)
 	ea8076_off(ctx);
 
 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+	/* The panel needs 10 ms before VCI goes away, as in the 4.14 kernel. */
+	usleep_range(10000, 11000);
 	regulator_bulk_disable(ARRAY_SIZE(ea8076_supplies), ctx->supplies);
 
 	return 0;

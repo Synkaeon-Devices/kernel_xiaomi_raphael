@@ -231,7 +231,7 @@
 
 		/* The bootloader leaves the panel on. */
 		regulator-boot-on;
-		start-delay-us = <4000>;
+		startup-delay-us = <10000>;
 	};
 };
 
