@@ -1402,13 +1402,16 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 		goto err_pm_put;
 	}
 
-	if (oneplus_sm8150_machine()) {
+	if (sm8150_android_machine()) {
 		rc = dpu_kms_drain_boot_display(dpu_kms);
 		if (rc) {
 			DPU_ERROR("failed to stop firmware scanout: %d\n", rc);
-			goto err_pm_put;
+			if (oneplus_sm8150_machine())
+				goto err_pm_put;
 		}
+	}
 
+	if (oneplus_sm8150_machine()) {
 		rc = dpu_kms_set_max_core_rate(dev->dev);
 		if (rc) {
 			DPU_ERROR("failed to set the initial core rate: %d\n", rc);
