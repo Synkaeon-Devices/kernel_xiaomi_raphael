@@ -13,7 +13,6 @@
 #include <linux/of.h>
 #include <linux/seq_buf.h>
 #include <linux/sync_file.h>
-#include <linux/uaccess.h>
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_uapi.h>
@@ -28,7 +27,6 @@
 
 #include "msm_drv.h"
 #include "dpu_kms.h"
-#include "dpu_hw_dspp.h"
 #include "dpu_hw_sspp.h"
 #include "dpu_hw_util.h"
 #include "dpu_trace.h"
@@ -80,20 +78,6 @@ static const uint32_t qcom_compressed_supported_formats[] = {
 	DRM_FORMAT_P010,
 };
 
-static const struct {
-	const char *name;
-	size_t size;
-} dpu_sde_plane_luts[][DPU_SDE_PLANE_LUT_COUNT] = {
-	[SSPP_TYPE_VIG] = {
-		[DPU_SDE_PLANE_IGC] = { "SDE_VIG_1D_LUT_IGC_V5", sizeof(struct dpu_sde_igc) },
-		[DPU_SDE_PLANE_OUT] = { "SDE_VIG_3D_LUT_GAMUT_V5", sizeof(struct dpu_sde_gamut) },
-	},
-	[SSPP_TYPE_DMA] = {
-		[DPU_SDE_PLANE_IGC] = { "SDE_DGM_1D_LUT_IGC_V5", sizeof(struct dpu_sde_igc) },
-		[DPU_SDE_PLANE_OUT] = { "SDE_DGM_1D_LUT_GC_V5", sizeof(struct dpu_hw_gc_lut) },
-	},
-};
-
 /*
  * struct dpu_plane - local dpu plane structure
  * @vm: address space pointer
@@ -111,8 +95,7 @@ struct dpu_plane {
 	bool is_rt_pipe;
 	const struct dpu_mdss_cfg *catalog;
 	struct drm_property *legacy_scaler_v2;
-	struct drm_property *legacy_csc;
-	struct drm_property *legacy_lut[DPU_SDE_PLANE_LUT_COUNT];
+	struct drm_property *legacy_csc_v1;
 };
 
 static const uint64_t supported_format_modifiers[] = {
@@ -570,17 +553,13 @@ static void _dpu_plane_setup_pixel_ext(struct dpu_hw_scaler3_cfg *scale_cfg,
 	}
 }
 
-static const struct dpu_csc_cfg *_dpu_plane_get_csc(const struct dpu_plane_state *pstate,
-						    struct dpu_sw_pipe *pipe,
+static const struct dpu_csc_cfg *_dpu_plane_get_csc(struct dpu_sw_pipe *pipe,
 						    const struct msm_format *fmt)
 {
 	const struct dpu_csc_cfg *csc_ptr;
 
 	if (!MSM_FORMAT_IS_YUV(fmt))
 		return NULL;
-
-	if (pstate->has_legacy_csc)
-		return &pstate->legacy_csc;
 
 	if (BIT(DPU_SSPP_CSC_10BIT) & pipe->sspp->cap->features)
 		csc_ptr = &dpu_csc10_YUV2RGB_601L;
@@ -1250,7 +1229,6 @@ static int dpu_plane_atomic_check(struct drm_plane *plane,
 	struct drm_plane_state *old_plane_state =
 		drm_atomic_get_old_plane_state(state, plane);
 	const struct dpu_plane_state *pstate;
-	const struct drm_property_blob *lut;
 	int ret = 0;
 	struct drm_crtc_state *crtc_state = NULL;
 
@@ -1265,13 +1243,6 @@ static int dpu_plane_atomic_check(struct drm_plane *plane,
 	if (plane_state->crtc)
 		crtc_state = drm_atomic_get_new_crtc_state(state,
 							   plane_state->crtc);
-
-	lut = pstate->legacy_lut[DPU_SDE_PLANE_OUT];
-	if (lut && lut->length == sizeof(struct dpu_sde_gamut)) {
-		ret = dpu_sde_gamut_validate(lut->data);
-		if (ret)
-			return ret;
-	}
 
 	ret = dpu_plane_atomic_check_nosspp(plane, plane_state, crtc_state);
 	if (ret)
@@ -1482,7 +1453,7 @@ static void dpu_plane_flush_csc(struct dpu_plane *pdpu, struct dpu_sw_pipe *pipe
 	if (!pipe->sspp || !pipe->sspp->ops.setup_csc)
 		return;
 
-	csc_ptr = _dpu_plane_get_csc(to_dpu_plane_state(pdpu->base.state), pipe, format);
+	csc_ptr = _dpu_plane_get_csc(pipe, format);
 	if (!csc_ptr)
 		return;
 
@@ -1609,11 +1580,6 @@ static void dpu_plane_sspp_update_pipe(struct drm_plane *plane,
 						  perf->cdp_cfg[DPU_PERF_CDP_USAGE_RT].rd_enable);
 		}
 	}
-
-	if (pdpu->legacy_lut[DPU_SDE_PLANE_IGC])
-		dpu_sm8150_sspp_setup_color(pipe->sspp, pstate->legacy_lut,
-					    pstate->has_legacy_csc ? &pstate->legacy_csc : NULL,
-					    fmt->alpha_enable && pstate->inverse_pma);
 
 	_dpu_plane_set_qos_lut(plane, pipe, fmt, pipe_cfg);
 
@@ -1753,8 +1719,6 @@ static void dpu_plane_destroy_state(struct drm_plane *plane,
 	struct dpu_plane_state *pstate = to_dpu_plane_state(state);
 
 	dma_fence_put(pstate->legacy_input_fence);
-	for (int i = 0; i < DPU_SDE_PLANE_LUT_COUNT; i++)
-		drm_property_blob_put(pstate->legacy_lut[i]);
 	__drm_atomic_helper_plane_destroy_state(state);
 	if (dpu_plane_state_cache)
 		kmem_cache_free(dpu_plane_state_cache, pstate);
@@ -1795,9 +1759,6 @@ dpu_plane_duplicate_state(struct drm_plane *plane)
 
 	pstate->pending = false;
 	pstate->legacy_input_fence = NULL;
-	for (int i = 0; i < DPU_SDE_PLANE_LUT_COUNT; i++)
-		if (pstate->legacy_lut[i])
-			drm_property_blob_get(pstate->legacy_lut[i]);
 
 	__drm_atomic_helper_plane_duplicate_state(plane, &pstate->base);
 
@@ -1956,9 +1917,19 @@ static struct drm_property *dpu_plane_find_property(struct drm_device *dev,
 	return NULL;
 }
 
-static u32 dpu_plane_sspp_type(struct drm_plane *plane, struct dpu_kms *kms)
+static bool dpu_plane_is_vig(struct drm_plane *plane, struct dpu_kms *kms)
 {
-	return dpu_rm_get_sspp(&kms->rm, to_dpu_plane(plane)->pipe)->cap->type;
+	struct dpu_plane *pdpu = to_dpu_plane(plane);
+
+	if (pdpu->pipe != SSPP_NONE) {
+		struct dpu_hw_sspp *pipe_hw = dpu_rm_get_sspp(&kms->rm, pdpu->pipe);
+
+		return pipe_hw && pipe_hw->cap &&
+		       pipe_hw->cap->type == SSPP_TYPE_VIG;
+	}
+
+	return plane->index < kms->catalog->sspp_count &&
+	       kms->catalog->sspp[plane->index].type == SSPP_TYPE_VIG;
 }
 
 int dpu_plane_create_legacy_properties(struct dpu_kms *kms)
@@ -1970,6 +1941,8 @@ int dpu_plane_create_legacy_properties(struct dpu_kms *kms)
 		{ DPU_LEGACY_BLEND_COVERAGE, "coverage" },
 	};
 	struct drm_device *dev = kms->dev;
+	struct drm_property *scaler_v2;
+	struct drm_property *csc_v1;
 
 	kms->legacy_alpha = drm_property_create_range(dev, 0, "alpha", 0, U8_MAX);
 	kms->legacy_blend_op =
@@ -1978,63 +1951,13 @@ int dpu_plane_create_legacy_properties(struct dpu_kms *kms)
 	kms->legacy_input_fence =
 		drm_property_create_range(dev, DRM_MODE_PROP_ATOMIC,
 					  "input_fence", 0, INR_OPEN_MAX);
-	kms->legacy_inverse_pma = drm_property_create_range(dev, 0, "inverse_pma", 0, 1);
-	if (!kms->legacy_alpha || !kms->legacy_blend_op || !kms->legacy_input_fence ||
-	    !kms->legacy_inverse_pma ||
-	    !drm_property_create_range(dev, 0, "scaler_v2", 0, U64_MAX) ||
-	    !drm_property_create_range(dev, 0, "csc_v1", 0, U64_MAX) ||
-	    !drm_property_create_range(dev, 0, "csc_dma_v1", 0, U64_MAX))
+	scaler_v2 = drm_property_create_range(dev, 0, "scaler_v2", 0, U64_MAX);
+	csc_v1 = drm_property_create_range(dev, 0, "csc_v1", 0, U64_MAX);
+	if (!kms->legacy_alpha || !kms->legacy_blend_op ||
+	    !kms->legacy_input_fence || !scaler_v2 || !csc_v1)
 		return -ENOMEM;
 
-	for (int i = 0; i < DPU_SDE_PLANE_LUT_COUNT; i++)
-		if (!drm_property_create(dev, DRM_MODE_PROP_BLOB,
-					 dpu_sde_plane_luts[SSPP_TYPE_VIG][i].name, 0) ||
-		    !drm_property_create(dev, DRM_MODE_PROP_BLOB,
-					 dpu_sde_plane_luts[SSPP_TYPE_DMA][i].name, 0))
-			return -ENOMEM;
-
 	return 0;
-}
-
-/* User layout of the "csc_v1" and "csc_dma_v1" properties. Matrix coefficients are S31.32. */
-struct dpu_sde_csc {
-	s64 matrix[DPU_CSC_MATRIX_COEFF_SIZE];
-	u32 pre_bias[DPU_CSC_BIAS_SIZE];
-	u32 post_bias[DPU_CSC_BIAS_SIZE];
-	u32 pre_clamp[DPU_CSC_CLAMP_SIZE];
-	u32 post_clamp[DPU_CSC_CLAMP_SIZE];
-};
-
-static_assert(sizeof(struct dpu_sde_csc) == 144);
-
-static int dpu_plane_set_legacy_csc(struct dpu_plane_state *pstate, u64 val)
-{
-	struct dpu_csc_cfg *cfg = &pstate->legacy_csc;
-	struct dpu_sde_csc csc;
-
-	pstate->has_legacy_csc = val;
-	if (!val)
-		return 0;
-
-	if (copy_from_user(&csc, u64_to_user_ptr(val), sizeof(csc)))
-		return -EFAULT;
-
-	for (int i = 0; i < DPU_CSC_MATRIX_COEFF_SIZE; i++)
-		cfg->csc_mv[i] = csc.matrix[i] >> 16;
-	memcpy(cfg->csc_pre_bv, csc.pre_bias, sizeof(csc.pre_bias));
-	memcpy(cfg->csc_post_bv, csc.post_bias, sizeof(csc.post_bias));
-	memcpy(cfg->csc_pre_lv, csc.pre_clamp, sizeof(csc.pre_clamp));
-	memcpy(cfg->csc_post_lv, csc.post_clamp, sizeof(csc.post_clamp));
-	return 0;
-}
-
-static int dpu_plane_lut_index(const struct dpu_plane *pdpu, const struct drm_property *property)
-{
-	for (int i = 0; i < DPU_SDE_PLANE_LUT_COUNT; i++)
-		if (pdpu->legacy_lut[i] == property)
-			return i;
-
-	return -EINVAL;
 }
 
 static int dpu_plane_atomic_set_property(struct drm_plane *plane,
@@ -2050,13 +1973,6 @@ static int dpu_plane_atomic_set_property(struct drm_plane *plane,
 	struct dpu_plane *pdpu = to_dpu_plane(plane);
 	struct dpu_kms *kms = _dpu_plane_get_kms(plane);
 	struct dpu_plane_state *pstate = to_dpu_plane_state(state);
-	int lut = dpu_plane_lut_index(pdpu, property);
-	bool replaced = false;
-
-	if (lut >= 0)
-		return drm_property_replace_blob_from_id(plane->dev, &pstate->legacy_lut[lut], val,
-				dpu_sde_plane_luts[dpu_plane_sspp_type(plane, kms)][lut].size,
-				-1, -1, &replaced);
 
 	if (property == kms->legacy_input_fence) {
 		if (state->fence)
@@ -2083,11 +1999,8 @@ static int dpu_plane_atomic_set_property(struct drm_plane *plane,
 		pstate->protected_scanout = (val & 1) != 0;
 	else if (property == kms->plane_cust && val <= DPU_PLANE_CUSTOM_AOD)
 		pstate->custom_role = val;
-	else if (property == kms->legacy_inverse_pma)
-		pstate->inverse_pma = val;
-	else if (pdpu->legacy_csc && property == pdpu->legacy_csc)
-		return dpu_plane_set_legacy_csc(pstate, val);
-	else if (pdpu->legacy_scaler_v2 && property == pdpu->legacy_scaler_v2)
+	else if ((pdpu->legacy_scaler_v2 && property == pdpu->legacy_scaler_v2) ||
+		 (pdpu->legacy_csc_v1 && property == pdpu->legacy_csc_v1))
 		return 0;
 	else
 		return -EINVAL;
@@ -2107,11 +2020,8 @@ static int dpu_plane_atomic_get_property(struct drm_plane *plane,
 	const struct dpu_plane *pdpu = to_dpu_plane(plane);
 	struct dpu_kms *kms = _dpu_plane_get_kms(plane);
 	const struct dpu_plane_state *pstate = to_dpu_plane_state(state);
-	int lut = dpu_plane_lut_index(pdpu, property);
 
-	if (lut >= 0)
-		*val = pstate->legacy_lut[lut] ? pstate->legacy_lut[lut]->base.id : 0;
-	else if (property == kms->legacy_alpha)
+	if (property == kms->legacy_alpha)
 		*val = state->alpha / DPU_LEGACY_ALPHA_SCALE;
 	else if (property == kms->legacy_blend_op)
 		*val = blend_op[state->pixel_blend_mode];
@@ -2122,10 +2032,8 @@ static int dpu_plane_atomic_get_property(struct drm_plane *plane,
 	else if (property == kms->plane_cust)
 		*val = pstate->custom_role;
 	else if ((pdpu->legacy_scaler_v2 && property == pdpu->legacy_scaler_v2) ||
-		 (pdpu->legacy_csc && property == pdpu->legacy_csc))
+		 (pdpu->legacy_csc_v1 && property == pdpu->legacy_csc_v1))
 		*val = 0;
-	else if (property == kms->legacy_inverse_pma)
-		*val = pstate->inverse_pma;
 	else
 		return -EINVAL;
 
@@ -2168,7 +2076,7 @@ static int dpu_plane_attach_legacy_caps(struct drm_plane *plane, struct dpu_kms 
 	};
 	struct drm_property_blob *blob;
 	char *data __free(kfree) = kmalloc(PAGE_SIZE, GFP_KERNEL);
-	bool is_vig = dpu_plane_sspp_type(plane, kms) == SSPP_TYPE_VIG;
+	bool is_vig = dpu_plane_is_vig(plane, kms);
 	bool first = true;
 	struct seq_buf info;
 	unsigned int i, j;
@@ -2318,20 +2226,15 @@ static struct drm_plane *dpu_plane_init_common(struct drm_device *dev,
 	if (kms->fb_translation_mode)
 		drm_object_attach_property(&plane->base, kms->fb_translation_mode, 0);
 	if (kms->legacy_capabilities) {
-		u32 sspp_type = dpu_plane_sspp_type(plane, kms);
-		bool is_vig = sspp_type == SSPP_TYPE_VIG;
-
-		if (is_vig) {
+		if (dpu_plane_is_vig(plane, kms)) {
 			pdpu->legacy_scaler_v2 = dpu_plane_find_property(dev, "scaler_v2");
-			drm_object_attach_property(&plane->base, pdpu->legacy_scaler_v2, 0);
-		}
-		pdpu->legacy_csc = dpu_plane_find_property(dev, is_vig ? "csc_v1" : "csc_dma_v1");
-		drm_object_attach_property(&plane->base, pdpu->legacy_csc, 0);
-		drm_object_attach_property(&plane->base, kms->legacy_inverse_pma, 0);
-		for (int i = 0; i < DPU_SDE_PLANE_LUT_COUNT; i++) {
-			pdpu->legacy_lut[i] =
-				dpu_plane_find_property(dev, dpu_sde_plane_luts[sspp_type][i].name);
-			drm_object_attach_property(&plane->base, pdpu->legacy_lut[i], 0);
+			pdpu->legacy_csc_v1 = dpu_plane_find_property(dev, "csc_v1");
+			if (pdpu->legacy_scaler_v2)
+				drm_object_attach_property(&plane->base,
+							   pdpu->legacy_scaler_v2, 0);
+			if (pdpu->legacy_csc_v1)
+				drm_object_attach_property(&plane->base,
+							   pdpu->legacy_csc_v1, 0);
 		}
 
 		ret = dpu_plane_attach_legacy_caps(plane, kms, inline_rotation);

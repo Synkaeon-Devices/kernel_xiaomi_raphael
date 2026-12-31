@@ -121,7 +121,7 @@ static void dsi_pll_disable_pll_bias(struct dsi_pll_7nm *pll);
 
 static void dsi_pll_setup_config(struct dsi_pll_config *config)
 {
-	config->enable_ssc = sm8150_android_machine();
+	config->enable_ssc = oneplus_sm8150_machine();
 	config->ssc_freq = 31500;
 	config->ssc_offset = config->enable_ssc ? 5000 : 4800;
 	config->ssc_adj_per = 2;

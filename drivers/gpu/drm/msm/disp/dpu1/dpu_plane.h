@@ -34,10 +34,6 @@ enum dpu_plane_custom_role {
  * @pending:	whether the current update is still pending
  * @legacy_input_fence: SDE acquire fence for this framebuffer
  * @needs_dirtyfb: whether attached CRTC needs pixel data explicitly flushed
- * @legacy_csc:	SDE matrix, for YUV to RGB on VIG and between the LUTs on DMA
- * @has_legacy_csc: @legacy_csc is set
- * @legacy_lut:	SDE color LUTs
- * @inverse_pma: undo premultiplied alpha around the SDE color processing
  * @layout:     framebuffer memory layout
  */
 struct dpu_plane_state {
@@ -53,10 +49,6 @@ struct dpu_plane_state {
 	bool needs_dirtyfb;
 
 	struct dma_fence *legacy_input_fence;
-	struct dpu_csc_cfg legacy_csc;
-	bool has_legacy_csc;
-	struct drm_property_blob *legacy_lut[DPU_SDE_PLANE_LUT_COUNT];
-	bool inverse_pma;
 	struct dpu_hw_fmt_layout layout;
 };
 

@@ -844,8 +844,6 @@ static struct drm_property_blob *dpu_kms_legacy_crtc_caps(struct dpu_kms *kms,
 			"UBWC highest banking bit=2\n"
 			"UBWC swizzle=0\n"
 			"has_src_split=%u\n"
-			"has_hdr=1\n"
-			"smart_dma_rev=smart_dma_v2p5\n"
 			"max_bandwidth_low=%llu\n"
 			"max_bandwidth_high=%llu\n"
 			"min_core_ib=%llu\n"
@@ -946,8 +944,6 @@ static int _dpu_kms_drm_obj_init(struct dpu_kms *dpu_kms, u32 hw_version)
 	}
 
 	if (sm8150_android_machine()) {
-		/* The SDE composer assigns the pipes itself. */
-		dpu_use_virtual_planes = false;
 		dev->mode_config.extra_mode_flags |= DRM_MODE_FLAG_CMD_MODE_PANEL;
 		dpu_kms->legacy_capabilities =
 			drm_property_create(dev, DRM_MODE_PROP_IMMUTABLE |
@@ -987,8 +983,8 @@ static int _dpu_kms_drm_obj_init(struct dpu_kms *dpu_kms, u32 hw_version)
 	for (i = 0; i < catalog->sspp_count; i++) {
 		enum drm_plane_type type;
 
-		if ((catalog->sspp[i].features & BIT(DPU_SSPP_CURSOR)) &&
-		    !dpu_kms->legacy_capabilities && cursor_planes_idx < max_crtc_count)
+		if ((catalog->sspp[i].features & BIT(DPU_SSPP_CURSOR))
+			&& cursor_planes_idx < max_crtc_count)
 			type = DRM_PLANE_TYPE_CURSOR;
 		else if (primary_planes_idx < max_crtc_count)
 			type = DRM_PLANE_TYPE_PRIMARY;
