@@ -90,6 +90,7 @@ struct ea8076 {
 	struct mutex lock;
 	u16 brightness;
 	u16 level;
+	bool boot_on;
 	bool prepared;
 	bool hbm;
 	bool fod_hbm;
@@ -894,16 +895,28 @@ static int ea8076_add_sysfs(struct ea8076 *ctx)
 static int ea8076_prepare(struct drm_panel *panel)
 {
 	struct ea8076 *ctx = to_ea8076(panel);
+	bool boot_on;
 	int ret;
 
 	guard(mutex)(&ctx->lock);
+	/* Unused supplies are turned off half a minute after the boot. */
+	boot_on = ctx->boot_on && regulator_is_enabled(ctx->supplies[1].consumer) > 0;
+	ctx->boot_on = false;
+
 	ret = regulator_bulk_enable(ARRAY_SIZE(ea8076_supplies), ctx->supplies);
 	if (ret < 0)
 		return ret;
 
-	ea8076_reset(ctx);
+	/*
+	 * The bootloader sent the same commands. They would blank its image
+	 * before there is another, as would a reset.
+	 */
+	if (!boot_on)
+		ea8076_reset(ctx);
 
-	if (ea8076_is_visionox(ctx))
+	if (boot_on)
+		ret = 0;
+	else if (ea8076_is_visionox(ctx))
 		ret = r66456_on(ctx);
 	else
 		ret = ctx->variant ? ea8076_raphael_on(ctx) : ea8076_on(ctx);
@@ -1080,10 +1093,18 @@ static int ea8076_probe(struct mipi_dsi_device *dsi)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "Failed to get regulators\n");
 
-	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+	/*
+	 * The bootloader leaves the panel on. It shows the logo from its own
+	 * memory until the first frame, unless it is put into reset.
+	 */
+	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
 	if (IS_ERR(ctx->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 				     "Failed to get reset-gpios\n");
+	ctx->boot_on = !gpiod_get_value_cansleep(ctx->reset_gpio);
+	ret = gpiod_direction_output(ctx->reset_gpio, !ctx->boot_on);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to set up reset-gpios\n");
 
 	ctx->variant = ea8076_find_variant();
 	dev_info(dev, "panel variant: %s\n",
