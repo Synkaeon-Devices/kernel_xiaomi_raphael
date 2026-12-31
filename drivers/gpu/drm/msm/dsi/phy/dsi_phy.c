@@ -632,7 +632,7 @@ static int dsi_phy_hold_boot_pll(struct msm_dsi_phy *phy)
 	struct clk *pll;
 	int ret;
 
-	if (!phy->pll_on || phy->id || !sm8150_android_machine())
+	if (!phy->pll_on || phy->id || !oneplus_sm8150_machine())
 		return 0;
 
 	/* DISPCC reparents its byte and pixel clocks as soon as we publish the PLL. */

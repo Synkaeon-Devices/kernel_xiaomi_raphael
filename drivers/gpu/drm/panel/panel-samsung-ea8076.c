@@ -9,7 +9,6 @@
  * The backlight brightness is a 16-bit DCS 0x51 write.
  */
 
-#include <linux/atomic.h>
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
@@ -103,13 +102,6 @@ struct ea8076 {
 };
 
 static BLOCKING_NOTIFIER_HEAD(ea8076_notifiers);
-static atomic_t ea8076_power_state = ATOMIC_INIT(MSM_DPU_PANEL_ON);
-
-enum msm_dpu_panel_power_state ea8076_get_power_state(void)
-{
-	return atomic_read(&ea8076_power_state);
-}
-EXPORT_SYMBOL_GPL(ea8076_get_power_state);
 
 int ea8076_register_notifier(struct notifier_block *nb)
 {
@@ -660,7 +652,6 @@ static void ea8076_lp_changed(void *data, enum msm_dpu_panel_power_state state)
 
 	if (ctx->state != state) {
 		ctx->state = state;
-		atomic_set(&ea8076_power_state, state);
 		blocking_notifier_call_chain(&ea8076_notifiers, state, NULL);
 	}
 
@@ -907,16 +898,11 @@ static int ea8076_prepare(struct drm_panel *panel)
 	if (ret < 0)
 		return ret;
 
-	/*
-	 * The bootloader sent the same commands. They would blank its image
-	 * before there is another, as would a reset.
-	 */
+	/* A reset would drop the bootloader's image before there is another. */
 	if (!boot_on)
 		ea8076_reset(ctx);
 
-	if (boot_on)
-		ret = 0;
-	else if (ea8076_is_visionox(ctx))
+	if (ea8076_is_visionox(ctx))
 		ret = r66456_on(ctx);
 	else
 		ret = ctx->variant ? ea8076_raphael_on(ctx) : ea8076_on(ctx);

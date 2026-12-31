@@ -228,7 +228,7 @@ static void idletimer_tg_expired(struct timer_list *t)
 
 static bool idletimer_should_defer_resume(void)
 {
-	return sm8150_android_machine() &&
+	return oneplus_sm8150_machine() &&
 	       samsung_oneplus_panel_get_power_state() != MSM_DPU_PANEL_ON;
 }
 

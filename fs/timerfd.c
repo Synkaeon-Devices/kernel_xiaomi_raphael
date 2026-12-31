@@ -556,7 +556,7 @@ SYSCALL_DEFINE2(timerfd_create, int, clockid, int, flags)
 	init_waitqueue_head(&ctx->wqh);
 	spin_lock_init(&ctx->cancel_lock);
 	ctx->clockid = clockid;
-	if (clockid == CLOCK_BOOTTIME_ALARM && sm8150_android_machine())
+	if (clockid == CLOCK_BOOTTIME_ALARM && oneplus_sm8150_machine())
 		ctx->is_health_service = timerfd_is_health_service();
 
 	if (isalarm(ctx))

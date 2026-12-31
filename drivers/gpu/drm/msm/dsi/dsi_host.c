@@ -1898,7 +1898,7 @@ static void dsi_host_hold_boot_link(struct msm_dsi_host *msm_host)
 	struct device *dev = &msm_host->pdev->dev;
 	int ret;
 
-	if (msm_host->id || !sm8150_android_machine())
+	if (msm_host->id || !oneplus_sm8150_machine())
 		return;
 
 	struct device_node *panel __free(device_node) =

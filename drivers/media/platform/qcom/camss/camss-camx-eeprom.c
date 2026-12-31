@@ -279,14 +279,8 @@ put_nvmem:
 static int camx_eeprom_i2c_read_range(struct i2c_adapter *adapter, u16 slave_addr,
 				      u8 addr_type, u32 start, u8 *dest, size_t len)
 {
-	size_t max_len = 256;
-
-	/* The CCI reads a few bytes at a time and rejects anything longer. */
-	if (adapter->quirks && adapter->quirks->max_read_len)
-		max_len = min_t(size_t, max_len, adapter->quirks->max_read_len);
-
 	while (len) {
-		size_t chunk = min(len, max_len);
+		size_t chunk = min_t(size_t, len, 256);
 		u8 addr_buf[2];
 		struct i2c_msg msgs[2] = {
 			{ .addr = slave_addr, .buf = addr_buf },
@@ -296,7 +290,6 @@ static int camx_eeprom_i2c_read_range(struct i2c_adapter *adapter, u16 slave_add
 
 		if (addr_type == 1) {
 			msgs[0].addr = slave_addr | ((start >> 8) & 0x7);
-			msgs[1].addr = msgs[0].addr;
 			msgs[0].len = 1;
 			addr_buf[0] = start & 0xff;
 		} else {

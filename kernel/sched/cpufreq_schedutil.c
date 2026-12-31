@@ -5,8 +5,7 @@
  * Copyright (C) 2016, Intel Corporation
  * Author: Rafael J. Wysocki <rafael.j.wysocki@intel.com>
  */
-#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC) || \
-	IS_BUILTIN(CONFIG_DRM_PANEL_SAMSUNG_EA8076)
+#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC)
 #include <drm/panel-samsung-oneplus.h>
 #endif
 #include <linux/frame_rtg.h>
@@ -21,8 +20,6 @@
 #define SUGOV_HISPEED_SILVER_OFF_KHZ	940800U
 #define SUGOV_HISPEED_GOLD_KHZ		1497600U
 #define SUGOV_HISPEED_PRIME_KHZ		1612800U
-#define SUGOV_HISPEED_SILVER_XIAOMI_KHZ	1209600U
-#define SUGOV_HISPEED_GOLD_XIAOMI_KHZ	1612800U
 #define SUGOV_ABOVE_HISPEED_DELAY_NS	(2LL * NSEC_PER_MSEC)
 
 static DEFINE_STATIC_KEY_FALSE(sugov_screen_off);
@@ -316,15 +313,8 @@ static unsigned int sugov_resolve_idle_min_freq(struct cpufreq_policy *policy)
 
 static unsigned int sugov_sm8150_hispeed_freq(unsigned int cpu)
 {
-	if (!sm8150_android_machine())
+	if (!oneplus_sm8150_machine())
 		return 0;
-
-	/* The values that Xiaomi sets on 4.14. */
-	if (!oneplus_sm8150_machine()) {
-		if (cpu < 4)
-			return SUGOV_HISPEED_SILVER_XIAOMI_KHZ;
-		return SUGOV_HISPEED_GOLD_XIAOMI_KHZ;
-	}
 
 	if (cpu < 4)
 		return SUGOV_HISPEED_SILVER_KHZ;
@@ -378,14 +368,14 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy, u64 time,
 	unsigned int freq;
 	bool bypass_hispeed;
 
-	if (sm8150_android_machine() && policy->freq_table &&
+	if (oneplus_sm8150_machine() && policy->freq_table &&
 	    sugov_policy_is_idle(sg_policy)) {
 		sg_policy->hispeed_enter_ns = 0;
 		sg_policy->cached_raw_freq = UINT_MAX;
 		return sugov_resolve_idle_min_freq(policy);
 	}
 
-	if (sm8150_android_machine() && sugov_is_screen_off()) {
+	if (oneplus_sm8150_machine() && sugov_is_screen_off()) {
 		unsigned int cpu;
 
 		hispeed_bw = 0;
@@ -413,7 +403,7 @@ static unsigned long sugov_apply_headroom(int cpu, unsigned long actual,
 {
 	unsigned long knee, boosted;
 
-	if (!sm8150_android_machine())
+	if (!oneplus_sm8150_machine())
 		return map_util_perf(actual);
 
 	if (sugov_is_screen_off()) {
@@ -538,7 +528,7 @@ static void sugov_iowait_boost(struct sugov_cpu *sg_cpu, u64 time,
 
 	/* Double the boost at each request */
 	if (sg_cpu->iowait_boost) {
-		max_boost = sm8150_android_machine() ?
+		max_boost = oneplus_sm8150_machine() ?
 			    (SCHED_CAPACITY_SCALE / 2) : SCHED_CAPACITY_SCALE;
 		limit = READ_ONCE(policy->max) * SCHED_CAPACITY_SCALE /
 			policy->cpuinfo.max_freq;
@@ -612,7 +602,7 @@ static bool sugov_hold_freq(struct sugov_cpu *sg_cpu)
 	unsigned long idle_calls;
 	bool ret;
 
-	if (sm8150_android_machine())
+	if (oneplus_sm8150_machine())
 		return false;
 
 	if (!READ_ONCE(cpu_rq(sg_cpu->cpu)->nr_running)) {
@@ -931,7 +921,7 @@ static ssize_t sugov_store_limit(struct gov_attr_set *attr_set, const char *buf,
 
 	up_limit = limit;
 	down_limit = limit;
-	if (sm8150_android_machine()) {
+	if (oneplus_sm8150_machine()) {
 		up_limit = max(up_limit, SM8150_MIN_UP_RATE_LIMIT_US);
 		down_limit = max(down_limit, SM8150_MIN_DOWN_RATE_LIMIT_US);
 	}
@@ -1154,7 +1144,7 @@ static int sugov_init(struct cpufreq_policy *policy)
 		goto stop_kthread;
 	}
 
-	if (sm8150_android_machine()) {
+	if (oneplus_sm8150_machine()) {
 		tunables->up_rate_limit_us = SM8150_MIN_UP_RATE_LIMIT_US;
 		tunables->down_rate_limit_us = SM8150_MIN_DOWN_RATE_LIMIT_US;
 	} else {
@@ -1330,8 +1320,7 @@ bool sugov_is_governor(struct cpufreq_policy *policy)
 
 cpufreq_governor_init(schedutil_gov);
 
-#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC) || \
-	IS_BUILTIN(CONFIG_DRM_PANEL_SAMSUNG_EA8076)
+#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC)
 static int sugov_panel_notifier_cb(struct notifier_block *nb,
 				   unsigned long event, void *data)
 {
@@ -1349,7 +1338,7 @@ static struct notifier_block sugov_panel_nb = {
 
 static int __init sugov_panel_notifier_init(void)
 {
-	if (!sm8150_android_machine())
+	if (!oneplus_sm8150_machine())
 		return 0;
 
 	if (samsung_oneplus_panel_get_power_state() != MSM_DPU_PANEL_ON)

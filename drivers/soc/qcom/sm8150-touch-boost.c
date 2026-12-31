@@ -647,8 +647,7 @@ static struct input_handler sm8150_touch_handler = {
 	.id_table	= sm8150_touch_ids,
 };
 
-#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC) || \
-	IS_BUILTIN(CONFIG_DRM_PANEL_SAMSUNG_EA8076)
+#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC)
 static int sm8150_touch_panel_cb(struct notifier_block *nb,
 				 unsigned long event, void *data)
 {
@@ -689,14 +688,13 @@ static int __init sm8150_touch_boost_init(void)
 {
 	int ret;
 
-	if (!sm8150_android_machine())
+	if (!oneplus_sm8150_machine())
 		return 0;
 
 	cpu_latency_qos_add_request(&latency_qos_req, PM_QOS_DEFAULT_VALUE);
 	WRITE_ONCE(boost_ready, true);
 
-#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC) || \
-	IS_BUILTIN(CONFIG_DRM_PANEL_SAMSUNG_EA8076)
+#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC)
 	if (samsung_oneplus_panel_get_power_state() != MSM_DPU_PANEL_ON)
 		WRITE_ONCE(boost_screen_off, true);
 
@@ -705,8 +703,7 @@ static int __init sm8150_touch_boost_init(void)
 
 	ret = input_register_handler(&sm8150_touch_handler);
 	if (ret) {
-#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC) || \
-	IS_BUILTIN(CONFIG_DRM_PANEL_SAMSUNG_EA8076)
+#if IS_ENABLED(CONFIG_DRM_PANEL_SAMSUNG_ONEPLUS_DSC)
 		samsung_oneplus_panel_unregister_notifier(&sm8150_touch_panel_nb);
 #endif
 		WRITE_ONCE(boost_ready, false);
