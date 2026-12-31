@@ -612,6 +612,8 @@ int camss_camx_parse_probe(struct cam_crm_memory *mem, u32 handle,
 struct camx_sensor_settings {
 	struct camx_sensor_sequence *sequence;
 	bool byte_addr;
+	/* Keep every write, for sensors without native settings. */
+	bool raw;
 	u64 request_id;
 	enum camx_sensor_config operation;
 	union {

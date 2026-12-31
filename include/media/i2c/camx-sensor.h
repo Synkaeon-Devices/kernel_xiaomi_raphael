@@ -82,7 +82,7 @@ camx_sensor_write_sequence(struct regmap *regmap, const struct camx_sensor_seque
 }
 
 #define CAMX_SENSOR_FW_BYTE_WRITE_SIZE 3
-#define CAMX_SENSOR_MAX_UPDATE 50
+#define CAMX_SENSOR_MAX_UPDATE 128
 #define CAMX_SENSOR_MAX_TRANSITIONS 2
 
 struct camx_sensor_update {

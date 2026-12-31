@@ -254,7 +254,8 @@ static int camx_sensor_decode_settings(const u8 *cur, size_t remaining, u16 addr
 		return -EINVAL;
 
 	/* A mode packet can start with exposure and carry more I2C commands. */
-	if (settings->operation == CAMX_SENSOR_CONFIG_MODE && !settings->byte_addr &&
+	if (settings->operation == CAMX_SENSOR_CONFIG_MODE &&
+	    !settings->byte_addr && !settings->raw &&
 	    remaining >= 16 && get_unaligned_le16(cur) &&
 	    remaining >= 8 + 8 * get_unaligned_le16(cur) &&
 	    get_unaligned_le32(cur + 8) == 0x0104 && get_unaligned_le32(cur + 12) == 1) {
@@ -288,7 +289,7 @@ static int camx_sensor_decode_settings(const u8 *cur, size_t remaining, u16 addr
 				return -EINVAL;
 
 			/* CamX appends each switch before the exposure group hold. */
-			transition = !settings->byte_addr && !update->count &&
+			transition = !settings->raw && !settings->byte_addr && !update->count &&
 				     width == CAMX_I2C_BYTE &&
 				     get_unaligned_le32(cur + 8) != 0x0104 &&
 				     !(len == remaining &&

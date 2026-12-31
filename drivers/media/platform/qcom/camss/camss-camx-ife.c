@@ -884,6 +884,12 @@ static int camx_ife_check_source(struct csiphy_device *phy, struct v4l2_subdev *
 	return 0;
 }
 
+/* Only the camera HAL knows the streams and the Bayer order of these sensors. */
+static bool camx_ife_hal_sensor(void)
+{
+	return of_machine_is_compatible("xiaomi,raphael");
+}
+
 static int camx_ife_validate_source(const struct camss_camx_ife *ife)
 {
 	struct v4l2_subdev_format format = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
@@ -910,7 +916,8 @@ static int camx_ife_validate_source(const struct camss_camx_ife *ife)
 	if (ret)
 		return ret;
 	if (format.format.width != sink->width || format.format.height != sink->height ||
-	    format.format.code != sink->code || format.format.field != sink->field) {
+	    (format.format.code != sink->code && !camx_ife_hal_sensor()) ||
+	    format.format.field != sink->field) {
 		dev_warn_ratelimited(ife->camss->dev,
 				     "camx ife phy %u sensor %s fmt mismatch: src %ux%u 0x%x/%u sink %ux%u 0x%x/%u\n",
 				     ife->phy->id, ife->sensor->name,
@@ -1769,6 +1776,14 @@ static int camx_ife_validate_rdi(struct camss_camx_ife *ife, struct vfe_line *li
 			payload = ALIGN(entry->length, 16);
 		}
 		break;
+	}
+	/* The focus pixels have a stream of their own. */
+	if (i == desc.num_entries && camx_ife_hal_sensor()) {
+		if (out->format == CAM_FORMAT_MIPI_RAW_10)
+			payload = ALIGN(DIV_ROUND_UP(out->width * 10, 8), 16) * out->height;
+		else if (out->format == CAM_FORMAT_PLAIN16_10 ||
+			 out->format == CAM_FORMAT_PLAIN128)
+			payload = line->video_out.active_fmt.fmt.pix_mp.plane_fmt[0].sizeimage;
 	}
 	if (!payload)
 		return -EPIPE;

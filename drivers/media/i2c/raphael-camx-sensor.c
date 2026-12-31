@@ -263,6 +263,39 @@ bool raphael_camx_mode_ready(struct v4l2_subdev *sd)
 	return to_raphael_sensor(sd)->state >= CAMX_SENSOR_CONFIGURED;
 }
 
+/* The camera HAL writes the mode, so read the size of its frames from that. */
+static void raphael_update_mode(struct raphael_camx_sensor *sensor,
+				const struct camx_sensor_sequence *seq)
+{
+	u16 base = sensor->desc == &raphael_ov8856_desc ? 0x3808 : 0x034c;
+	struct camx_sensor_mode *mode = &sensor->mode;
+	u16 size[2] = { mode->width, mode->height };
+
+	for (unsigned int i = 0; i < seq->count; i++) {
+		u16 offset = be16_to_cpu(seq->writes[i].addr) - base;
+		u16 value = be16_to_cpu(seq->writes[i].value);
+		u16 *side = &size[offset / 2];
+
+		if (offset >= 4)
+			continue;
+		if (seq->writes[i].value_size == 2)
+			*side = value;
+		else if (offset & 1)
+			*side = (*side & 0xff00) | value;
+		else
+			*side = (*side & 0x00ff) | value << 8;
+	}
+	if (!size[0] || !size[1])
+		return;
+
+	mode->width = size[0];
+	mode->height = size[1];
+	mode->crop.width = size[0];
+	mode->crop.height = size[1];
+	camx_sensor_set_pad_mode(v4l2_subdev_get_locked_active_state(&sensor->sd), mode,
+				 sensor->desc->code);
+}
+
 int raphael_camx_configure(struct v4l2_subdev *sd, enum camx_sensor_config config,
 			   const struct camx_sensor_sequence *seq)
 {
@@ -285,6 +318,7 @@ int raphael_camx_configure(struct v4l2_subdev *sd, enum camx_sensor_config confi
 		ret = raphael_write_entries(sensor->regmap, seq->writes, seq->count);
 		if (ret)
 			return ret;
+		raphael_update_mode(sensor, seq);
 		sensor->state = config == CAMX_SENSOR_CONFIG_INIT ?
 				CAMX_SENSOR_INITIALIZED : CAMX_SENSOR_CONFIGURED;
 		return 0;

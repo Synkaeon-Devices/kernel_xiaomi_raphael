@@ -61,6 +61,7 @@ struct camx_sensor_type {
 	u16 yaw;
 	u16 max_writes;
 	bool byte_addr;
+	bool raw;
 	u8 phy;
 	u8 data_type;
 	u8 eeprom_addr;
@@ -214,6 +215,7 @@ static const struct camx_sensor_type camx_sensor_types[] = {
 		.set_stream = raphael_camx_set_stream,
 		.yaw = 180,
 		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.raw = true,
 		.phy = 0,
 		.data_type = 2,
 	},
@@ -229,6 +231,7 @@ static const struct camx_sensor_type camx_sensor_types[] = {
 		.set_stream = raphael_camx_set_stream,
 		.yaw = 180,
 		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.raw = true,
 		.phy = 2,
 		.data_type = 2,
 	},
@@ -244,6 +247,7 @@ static const struct camx_sensor_type camx_sensor_types[] = {
 		.set_stream = raphael_camx_set_stream,
 		.yaw = 0,
 		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.raw = true,
 		.phy = 1,
 		.data_type = 2,
 	},
@@ -259,6 +263,7 @@ static const struct camx_sensor_type camx_sensor_types[] = {
 		.set_stream = raphael_camx_set_stream,
 		.yaw = 180,
 		.max_writes = RAPHAEL_CAMX_MAX_WRITES,
+		.raw = true,
 		.phy = 3,
 		.data_type = 2,
 	},
@@ -716,7 +721,10 @@ static int camx_sensor_configure(struct camss_camx_sensor *sensor,
 				 struct cam_crm_memory *mem, void __user *arg, u32 size)
 {
 	struct cam_config_dev_cmd config;
-	struct camx_sensor_settings settings = { .byte_addr = sensor->type->byte_addr };
+	struct camx_sensor_settings settings = {
+		.byte_addr = sensor->type->byte_addr,
+		.raw = sensor->type->raw,
+	};
 	struct camx_sensor_sequence *seq __free(kfree) = NULL;
 	u16 addr = to_i2c_client(sensor->sd->dev)->addr;
 	int ret;
