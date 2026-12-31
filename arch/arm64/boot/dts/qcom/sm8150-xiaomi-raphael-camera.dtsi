@@ -5,7 +5,7 @@
  *  - Dual-LED rear flash binding for CamX (slots 0, 1, 2)
  *  - CCI0 & CCI1 (i2c0 only; cci1_i2c1 deleted to avoid gpio33/34 collision)
  *  - 4x camera sensors: IMX586 (csiphy0), S5K3T2 (csiphy1),
- *    S5K3M5 (csiphy2), S5K3L6 (csiphy3)
+ *    OV8856 (csiphy2), S5K3L6 (csiphy3)
  *  - 2x VCM lens actuators: wide (cci0_i2c0, slot 0) & tele (cci0_i2c1, slot 1)
  */
 
@@ -114,7 +114,7 @@
 
 /* 4.14 raphael-sm8150-camera-sensor.dtsi raises pm8150_l17 to 3.1 V for camera analog */
 &vreg_l17a_3p0 {
-	regulator-min-microvolt = <2856000>;
+	regulator-min-microvolt = <3104000>;
 	regulator-max-microvolt = <3104000>;
 };
 
@@ -179,7 +179,7 @@
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				clock-lanes = <7>;
 				data-lanes = <0 1 2 3>;
-				remote-endpoint = <&raphael_s5k3m5_ep>;
+				remote-endpoint = <&raphael_ov8856_ep>;
 			};
 		};
 
@@ -223,6 +223,7 @@
 		vdig-supply = <&cam_wide_vdig>;
 		vcustom1-supply = <&vreg_s5a_2p0>;
 		vcustom2-supply = <&vreg_l17a_3p0>;
+		vaf-supply = <&wide_vaf_2p8>;
 
 		reset-gpios = <&tlmm 28 GPIO_ACTIVE_LOW>;
 		pinctrl-0 = <&cam_mclk0_default>, <&cam_wide_rst>;
@@ -243,9 +244,9 @@
 		};
 	};
 
-	camera@2d {
+	camera@56 {
 		compatible = "xiaomi,raphael-s5k3t2";
-		reg = <0x2d>;
+		reg = <0x56>;
 
 		clocks = <&camcc CAM_CC_MCLK2_CLK>;
 		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
@@ -287,9 +288,9 @@
 		vio-supply = <&cam_vio_1p8>;
 	};
 
-	camera@10 {
-		compatible = "xiaomi,raphael-s5k3m5";
-		reg = <0x10>;
+	camera@36 {
+		compatible = "xiaomi,raphael-ov8856";
+		reg = <0x36>;
 
 		clocks = <&camcc CAM_CC_MCLK1_CLK>;
 		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
@@ -300,6 +301,7 @@
 		vana-supply = <&vreg_bob>;
 		vdig-supply = <&cam_tele_vdig>;
 		vcustom1-supply = <&vreg_l17a_3p0>;
+		vaf-supply = <&tele_vaf_2p8>;
 
 		reset-gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
 		pinctrl-0 = <&cam_mclk1_default>, <&cam_tele_rst>;
@@ -310,11 +312,11 @@
 		focus-actuator = <&raphael_tele_vcm>;
 
 		port {
-			raphael_s5k3m5_ep: endpoint {
+			raphael_ov8856_ep: endpoint {
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				clock-lanes = <0>;
 				data-lanes = <1 2 3 4>;
-				link-frequencies = /bits/ 64 <723200000>;
+				link-frequencies = /bits/ 64 <360000000>;
 				remote-endpoint = <&csiphy2_ep>;
 			};
 		};
@@ -337,9 +339,9 @@
 &cci1_i2c0 {
 	clock-frequency = <400000>;
 
-	camera@2d {
+	camera@10 {
 		compatible = "xiaomi,raphael-s5k3l6";
-		reg = <0x2d>;
+		reg = <0x10>;
 
 		clocks = <&camcc CAM_CC_MCLK3_CLK>;
 		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;

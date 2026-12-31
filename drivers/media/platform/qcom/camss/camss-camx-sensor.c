@@ -219,7 +219,7 @@ static const struct camx_sensor_type camx_sensor_types[] = {
 	},
 	{
 		.slot = CAMX_TELEPHOTO_SLOT,
-		.compatible = "xiaomi,raphael-s5k3m5",
+		.compatible = "xiaomi,raphael-ov8856",
 		.acquire = raphael_camx_acquire,
 		.release = raphael_camx_release,
 		.identify = raphael_camx_identify,

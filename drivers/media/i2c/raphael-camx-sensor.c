@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Sequence-driven CamX camera sensor driver for Xiaomi Mi 9T Pro /
- * Redmi K20 Pro (raphael): IMX586, S5K3M5, S5K3T2, and S5K3L6.
+ * Redmi K20 Pro (raphael): IMX586, OV8856, S5K3T2, and S5K3L6.
  */
 
 #include <linux/clk.h>
@@ -29,6 +29,7 @@ enum raphael_supply_id {
 	RAPHAEL_SUP_VDIG,
 	RAPHAEL_SUP_CUSTOM1,
 	RAPHAEL_SUP_CUSTOM2,
+	RAPHAEL_SUP_VAF,
 	RAPHAEL_NUM_SUPPLIES,
 };
 
@@ -38,6 +39,8 @@ static const char * const raphael_supply_names[RAPHAEL_NUM_SUPPLIES] = {
 	[RAPHAEL_SUP_VDIG] = "vdig",
 	[RAPHAEL_SUP_CUSTOM1] = "vcustom1",
 	[RAPHAEL_SUP_CUSTOM2] = "vcustom2",
+	/* The calibration of the module is in its focus driver. */
+	[RAPHAEL_SUP_VAF] = "vaf",
 };
 
 struct raphael_sensor_desc {
@@ -66,17 +69,17 @@ static const struct raphael_sensor_desc raphael_imx586_desc = {
 	.chip_id = 0x0586,
 };
 
-static const struct raphael_sensor_desc raphael_s5k3m5_desc = {
-	.name = "s5k3m5",
+static const struct raphael_sensor_desc raphael_ov8856_desc = {
+	.name = "ov8856",
 	.code = MEDIA_BUS_FMT_SGRBG10_1X10,
-	.width = 4032,
-	.height = 3024,
-	.hts = 4896,
-	.vts = 3272,
-	.pixel_rate = 480000000,
-	.link_freq = 723200000,
-	.chip_id_reg = 0x0000,
-	.chip_id = 0x30d5,
+	.width = 3264,
+	.height = 2448,
+	.hts = 3880,
+	.vts = 2474,
+	.pixel_rate = 288000000,
+	.link_freq = 360000000,
+	.chip_id_reg = 0x300b,
+	.chip_id = 0x885a,
 };
 
 static const struct raphael_sensor_desc raphael_s5k3t2_desc = {
@@ -89,7 +92,7 @@ static const struct raphael_sensor_desc raphael_s5k3t2_desc = {
 	.pixel_rate = 680000000,
 	.link_freq = 680000000,
 	.chip_id_reg = 0x0000,
-	.chip_id = 0x3102,
+	.chip_id = 0x3142,
 };
 
 static const struct raphael_sensor_desc raphael_s5k3l6_desc = {
@@ -565,7 +568,7 @@ static DEFINE_RUNTIME_DEV_PM_OPS(raphael_pm_ops, raphael_power_off, raphael_powe
 
 static const struct of_device_id raphael_sensor_of_match[] = {
 	{ .compatible = "xiaomi,raphael-imx586", .data = &raphael_imx586_desc },
-	{ .compatible = "xiaomi,raphael-s5k3m5", .data = &raphael_s5k3m5_desc },
+	{ .compatible = "xiaomi,raphael-ov8856", .data = &raphael_ov8856_desc },
 	{ .compatible = "xiaomi,raphael-s5k3t2", .data = &raphael_s5k3t2_desc },
 	{ .compatible = "xiaomi,raphael-s5k3l6", .data = &raphael_s5k3l6_desc },
 	{ }
