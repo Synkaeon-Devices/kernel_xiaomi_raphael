@@ -62,7 +62,7 @@ static int __init oneplus_rq_stats_init(void)
 {
 	struct device *cpu;
 
-	if (!oneplus_sm8150_machine())
+	if (!sm8150_android_machine())
 		return 0;
 
 	cpu = get_cpu_device(0);
