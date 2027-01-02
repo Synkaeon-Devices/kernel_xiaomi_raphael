@@ -1047,20 +1047,15 @@ static struct backlight_device *
 ea8076_create_backlight(struct ea8076 *ctx)
 {
 	struct device *dev = &ctx->dsi->dev;
-	struct device *parent = dev;
 	const struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
 		.brightness = 1023,
 		.max_brightness = 2047,
 	};
 
-	/* Below the display device like on 4.14, the SELinux policy needs the path. */
-	if (dev->parent && dev->parent->parent)
-		parent = dev->parent->parent;
-
 	ctx->brightness = props.brightness;
 	/* Android's light HAL looks for this name. */
-	return devm_backlight_device_register(dev, "panel0-backlight", parent, ctx,
+	return devm_backlight_device_register(dev, "panel0-backlight", dev, ctx,
 					      &ea8076_bl_ops, &props);
 }
 
